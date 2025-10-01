@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>瞬影對決：查克拉格鬥</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            background-color: #1a1a2e; /* 深藍色忍者主題背景 */
+            color: #fff;
+            font-family: 'Inter', sans-serif;
+            padding: 20px;
+        }
+
+        h1 {
+            color: #ff6b6b; /* 忍者紅 */
+            margin-bottom: 10px;
+            font-size: 2.5rem;
+            text-shadow: 0 0 10px rgba(255, 107, 107, 0.5);
+        }
+        
+        #game-container {
+            border: 5px solid #00c49a; /* 查克拉綠邊框 */
+            box-shadow: 0 0 30px rgba(0, 196, 154, 0.5);
+            border-radius: 12px;
+            overflow: hidden;
+            background-color: #000;
+        }
+
+        canvas {
+            display: block;
+            background-color: #0d0d1a;
+        }
+
+        .controls {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #2c2c47;
+            border-radius: 8px;
+            width: 100%;
+            max-width: 800px;
+            box-sizing: border-box;
+            line-height: 1.6;
+        }
+
+        .controls h2 {
+            color: #00c49a;
+            border-bottom: 2px solid #3e3e5c;
+            padding-bottom: 5px;
+            margin-top: 0;
+            font-size: 1.5rem;
+        }
+
+        .controls-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            text-align: left;
+        }
+
+        .player-info {
+            padding: 10px;
+            border-radius: 6px;
+        }
+        
+        .player-info h3 {
+            margin: 5px 0;
+            color: #ff6b6b;
+        }
+        
+        .player-1 { background-color: #3e3e5c; }
+        .player-2 { background-color: #3e3e5c; }
+
+        .key {
+            display: inline-block;
+            padding: 2px 6px;
+            background-color: #ff6b6b;
+            color: #fff;
+            border-radius: 3px;
+            font-weight: bold;
+            margin: 0 3px;
+        }
+
+        @media (max-width: 768px) {
+            h1 {
+                font-size: 2rem;
+            }
+            .controls-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <h1>【瞬影對決】查克拉格鬥</h1>
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="400"></canvas>
+    </div>
+
+    <div id="game-message" style="margin-top: 15px; font-size: 2rem; color: #ffeb3b; text-shadow: 0 0 10px #ffeb3b;"></div>
+
+    <div class="controls">
+        <h2>操作指令 (同一鍵盤 1v1)</h2>
+        <div class="controls-grid">
+            <div class="player-info player-1">
+                <h3>烈風 (P1) - 紅色</h3>
+                <p>移動：<span class="key">A</span> (左) / <span class="key">D</span> (右) / <span class="key">W</span> (跳躍)</p>
+                <p>普攻：<span class="key">S</span></p>
+                <p>衝刺技 (S 鍵)：<span class="key">G</span> (命中 +1 查克拉)</p>
+                <p>震地技 (D 鍵)：<span class="key">H</span> (命中 +1 查克拉)</p>
+                <p>替身術：<span class="key">F</span> (受擊時按, 消耗 1 查克拉)</p>
+            </div>
+            <div class="player-info player-2">
+                <h3>朧月 (P2) - 藍色</h3>
+                <p>移動：<span class="key">←</span> (左) / <span class="key">→</span> (右) / <span class="key">↑</span> (跳躍)</p>
+                <p>普攻：<span class="key">P</span></p>
+                <p>飛鏢技 (S 鍵)：<span class="key">I</span> (命中 +1 查克拉)</p>
+                <p>陷阱技 (D 鍵)：<span class="key">O</span> (命中 +1 查克拉)</p>
+                <p>替身術：<span class="key">;</span> (受擊時按, 消耗 1 查克拉)</p>
+            </div>
+        </div>
+        <p style="text-align: center; color: #aaa; margin-top: 10px;">**替身術** 成功逃脫後有 **3 秒冷卻時間**。查克拉上限 **4 點**，開局 **2 點**。</p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const messageDisplay = document.getElementById('game-message');
+
+        const GRAVITY = 0.5;
+        const GROUND_Y = canvas.height - 50;
+
+        // --- 核心戰鬥和查克拉參數 ---
+        const CHAKRA = {
+            MAX: 4,
+            START: 2,
+            COST: 1,
+            COOLDOWN: 3000, // 3000ms = 3 seconds
+            GAIN_ON_SKILL_HIT: 1,
+            MELEE_GAIN: 0.2 // 普攻命中少量累積 (簡化: 5次普攻獲取1點)
+        };
+
+        // --- 角色基類 ---
+        class Fighter {
+            constructor(x, color, controls) {
+                this.x = x;
+                this.y = GROUND_Y - 50;
+                this.width = 30;
+                this.height = 50;
+                this.color = color;
+                this.dx = 0;
+                this.dy = 0;
+                this.speed = 4;
+                this.hp = 100;
+                this.maxHp = 100;
+
+                // 查克拉系統
+                this.chakra = CHAKRA.START;
+                this.chakraCooldown = 0;
+                this.isSubstitutable = false; // 是否處於可替身狀態 (受擊/硬直)
+                this.hitStunDuration = 0;
+                this.isInvincible = false; // 無敵狀態
+
+                // 動作狀態
+                this.isJumping = false;
+                this.isAttacking = false;
+                this.attackTimer = 0;
+                this.attackType = null;
+                this.controls = controls;
+
+                this.projectiles = []; // 遠程攻擊
+            }
+
+            // 繪製
+            draw() {
+                // 替身術冷卻視覺效果
+                if (this.chakraCooldown > 0) {
+                    ctx.fillStyle = `rgba(255, 255, 255, ${this.chakraCooldown / CHAKRA.COOLDOWN * 0.5})`;
+                    ctx.fillRect(this.x, this.y - 10, this.width, 5);
+                }
+                
+                // 替身術無敵視覺效果
+                if (this.isInvincible) {
+                    ctx.strokeStyle = '#00c49a';
+                    ctx.lineWidth = 4;
+                    ctx.strokeRect(this.x, this.y, this.width, this.height);
+                }
+
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+
+                // 繪製查克拉
+                this.drawChakra();
+                // 繪製技能
+                this.projectiles.forEach(p => p.draw());
+            }
+
+            // 繪製查克拉條 (圓點)
+            drawChakra() {
+                const chakraSize = 8;
+                const startX = this.x + this.width / 2 - (CHAKRA.MAX * chakraSize) / 2;
+                for (let i = 0; i < CHAKRA.MAX; i++) {
+                    ctx.fillStyle = i < this.chakra ? '#00c49a' : '#222';
+                    ctx.beginPath();
+                    ctx.arc(startX + i * (chakraSize + 3), this.y - 15, chakraSize / 2, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            // 更新位置和狀態
+            update() {
+                // 處理冷卻
+                if (this.chakraCooldown > 0) {
+                    this.chakraCooldown -= 1000 / 60; // 60 FPS
+                } else {
+                    this.chakraCooldown = 0;
+                }
+
+                // 處理受擊硬直
+                if (this.hitStunDuration > 0) {
+                    this.hitStunDuration -= 1000 / 60;
+                    this.dx = 0; // 硬直時不能移動
+                    return; // 硬直狀態下不處理其他移動/攻擊
+                }
+                this.isSubstitutable = false; // 離開硬直狀態
+
+                // 處理重力
+                this.y += this.dy;
+                if (this.y + this.height < GROUND_Y) {
+                    this.dy += GRAVITY;
+                } else {
+                    this.dy = 0;
+                    this.y = GROUND_Y - this.height;
+                    this.isJumping = false;
+                }
+
+                // 處理水平移動
+                this.x += this.dx;
+                this.x = Math.max(0, Math.min(canvas.width - this.width, this.x));
+
+                // 處理攻擊計時
+                if (this.isAttacking) {
+                    this.attackTimer -= 1000 / 60;
+                    if (this.attackTimer <= 0) {
+                        this.isAttacking = false;
+                        this.attackType = null;
+                    }
+                }
+
+                // 更新技能 (遠程攻擊)
+                this.projectiles.forEach(p => p.update());
+                this.projectiles = this.projectiles.filter(p => p.x > -10 && p.x < canvas.width + 10);
+            }
+
+            // 核心功能：替身術
+            substitute(opponent) {
+                if (this.chakra >= CHAKRA.COST && this.chakraCooldown === 0) {
+                    this.chakra -= CHAKRA.COST;
+                    this.chakraCooldown = CHAKRA.COOLDOWN;
+                    this.hitStunDuration = 0; // 清除硬直
+                    this.isInvincible = true; // 短暫無敵
+
+                    // 瞬移到對手身後
+                    const direction = opponent.x > this.x ? -1 : 1;
+                    this.x = opponent.x + direction * (opponent.width + 50);
+
+                    // 設置無敵幀
+                    setTimeout(() => {
+                        this.isInvincible = false;
+                    }, 500); // 0.5秒無敵
+
+                    return true;
+                }
+                return false;
+            }
+
+            // 核心功能：受擊
+            takeHit(damage, stunTime) {
+                if (this.isInvincible) return;
+
+                this.hp -= damage;
+                this.hitStunDuration = stunTime;
+                this.isSubstitutable = true; // 進入可替身狀態 (僅在硬直時)
+                
+                // 簡單的擊退效果
+                const direction = this.x > (fighters[0] === this ? fighters[1].x : fighters[0].x) ? 1 : -1;
+                this.dx = direction * 5;
+                
+                // 延遲清除擊退
+                setTimeout(() => { this.dx = 0; }, 100);
+
+                if (this.hp <= 0) {
+                    this.hp = 0;
+                    // 遊戲結束邏輯
+                }
+            }
+
+            // 核心功能：賺取查克拉
+            gainChakra(amount) {
+                this.chakra = Math.min(this.chakra + amount, CHAKRA.MAX);
+            }
+
+            // 攻擊判定區
+            getAttackBox() {
+                if (!this.isAttacking) return null;
+
+                let attackX = this.x;
+                let attackY = this.y + 10;
+                let attackWidth = 50;
+                let attackHeight = 30;
+
+                // Melee/Skill 1: 烈風衝刺
+                if (this.attackType === 'skill1') {
+                    attackWidth = 70;
+                    attackX = this.x + (this.x < fighters[0] === this ? 1 : -1) * this.width;
+                } 
+                // Skill 2: 震地/陷阱
+                else if (this.attackType === 'skill2') {
+                    attackWidth = 100;
+                    attackHeight = 10;
+                    attackY = GROUND_Y - attackHeight; // 貼地攻擊
+                } 
+                // Basic Punch
+                else {
+                    const direction = (this === fighters[0]) ? 1 : -1;
+                    attackX = this.x + direction * this.width;
+                }
+
+                return { x: attackX, y: attackY, width: attackWidth, height: attackHeight, damage: 10, stun: 300, type: this.attackType };
+            }
+
+            // 發動攻擊
+            attack(type, moveName) {
+                if (this.isAttacking || this.hitStunDuration > 0) return;
+                
+                this.isAttacking = true;
+                this.attackType = moveName;
+                this.attackTimer = 300; // 攻擊持續 0.3 秒
+
+                // 烈風的普攻和衝刺技
+                if (this === fighters[0]) {
+                    if (moveName === 'skill1') { // 衝刺技 (G)
+                        this.dx = (fighters[1].x > this.x ? 1 : -1) * 8; // 向對手衝刺
+                        this.attackTimer = 400;
+                        setTimeout(() => { this.dx = 0; }, 300);
+                    }
+                } 
+                // 朧月的遠程和陷阱技
+                else {
+                    if (moveName === 'skill1') { // 飛鏢技 (I)
+                        this.isAttacking = false; // 遠程攻擊不鎖定自身狀態
+                        const direction = (fighters[0].x < this.x) ? -1 : 1;
+                        this.projectiles.push(new Projectile(this.x + this.width / 2, this.y + this.height / 2, 10, 5, '#ffcc00', direction, 8, 'skill1'));
+                    }
+                    if (moveName === 'skill2') { // 陷阱技 (O)
+                        this.isAttacking = false; // 陷阱不鎖定自身狀態
+                        const trap = new Projectile(this.x + this.width / 2, GROUND_Y - 5, 50, 10, 'rgba(50, 50, 200, 0.7)', 0, 0, 'trap');
+                        trap.isTrap = true;
+                        this.projectiles.push(trap);
+                        this.attackTimer = 0;
+                    }
+                }
+            }
+
+            // 跳躍
+            jump() {
+                if (!this.isJumping) {
+                    this.dy = -10;
+                    this.isJumping = true;
+                }
+            }
+        }
+
+        // --- 技能類：遠程攻擊/陷阱 ---
+        class Projectile {
+            constructor(x, y, w, h, color, direction, speed, type) {
+                this.x = x;
+                this.y = y;
+                this.width = w;
+                this.height = h;
+                this.color = color;
+                this.dx = direction * speed;
+                this.type = type;
+                this.damage = 15;
+                this.stun = 400;
+                this.isHit = false;
+                this.isTrap = false;
+                this.lifetime = 120; // 陷阱持續時間 (幀數)
+            }
+
+            update() {
+                this.x += this.dx;
+                if (this.isTrap) {
+                    this.lifetime--;
+                    if (this.lifetime <= 0) this.isHit = true; // 陷阱過期
+                }
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+            }
+        }
+
+        // --- 遊戲狀態與初始化 ---
+        let gameRunning = false;
+        const fighters = [
+            new Fighter(100, '#ff6b6b', { moveLeft: 'KeyA', moveRight: 'KeyD', jump: 'KeyW', attack: 'KeyS', skill1: 'KeyG', skill2: 'KeyH', substitute: 'KeyF' }), // 烈風 (P1)
+            new Fighter(canvas.width - 130, '#4f79c4', { moveLeft: 'ArrowLeft', moveRight: 'ArrowRight', jump: 'ArrowUp', attack: 'KeyP', skill1: 'KeyI', skill2: 'KeyO', substitute: 'Semicolon' }) // 朧月 (P2)
+        ];
+
+        // --- 輸入處理 ---
+        const keys = {};
+        window.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+            if (e.code === 'Space') e.preventDefault();
+        });
+        window.addEventListener('keyup', (e) => {
+            keys[e.code] = false;
+        });
+
+        function handleInput() {
+            if (!gameRunning) return;
+            
+            fighters.forEach((fighter, index) => {
+                const opponent = fighters[index === 0 ? 1 : 0];
+
+                // 替身術判定 (F/;)
+                if (keys[fighter.controls.substitute]) {
+                    if (fighter.hitStunDuration > 0 && fighter.isSubstitutable) {
+                         // 只有在受擊硬直狀態下才允許替身
+                        fighter.substitute(opponent);
+                    }
+                    keys[fighter.controls.substitute] = false; // 避免連發
+                }
+
+                if (fighter.hitStunDuration > 0) return; // 硬直時不能移動或攻擊
+
+                // 移動
+                fighter.dx = 0;
+                if (keys[fighter.controls.moveLeft]) {
+                    fighter.dx = -fighter.speed;
+                }
+                if (keys[fighter.controls.moveRight]) {
+                    fighter.dx = fighter.speed;
+                }
+                if (keys[fighter.controls.jump] && !fighter.isJumping) {
+                    fighter.jump();
+                }
+
+                // 攻擊
+                if (keys[fighter.controls.attack]) {
+                    fighter.attack('melee', 'punch');
+                }
+                if (keys[fighter.controls.skill1]) {
+                    fighter.attack('skill', 'skill1');
+                }
+                if (keys[fighter.controls.skill2]) {
+                    fighter.attack('skill', 'skill2');
+                }
+            });
+        }
+
+        // --- 碰撞檢測 ---
+        function checkCollision(objA, objB) {
+            return objA.x < objB.x + objB.width &&
+                   objA.x + objA.width > objB.x &&
+                   objA.y < objB.y + objB.height &&
+                   objA.y + objA.height > objB.y;
+        }
+
+        function checkCombat() {
+            const [p1, p2] = fighters;
+
+            // 1. 普攻/技能攻擊檢測
+            fighters.forEach((attacker, index) => {
+                const defender = fighters[index === 0 ? 1 : 0];
+                const attackBox = attacker.getAttackBox();
+
+                if (attackBox && checkCollision(attackBox, defender)) {
+                    if (!defender.isInvincible && attacker.attackTimer > 0) {
+                        defender.takeHit(attackBox.damage, attackBox.stun);
+                        attacker.attackTimer = 0; // 攻擊命中後立即結束自身攻擊狀態
+                        
+                        // 技能命中賺取查克拉
+                        if (attackBox.type === 'skill1' || attackBox.type === 'skill2') {
+                            attacker.gainChakra(CHAKRA.GAIN_ON_SKILL_HIT);
+                        } else if (attackBox.type === 'punch') {
+                             // 普攻簡化為固定獲取少量查克拉
+                            attacker.gainChakra(CHAKRA.MELEE_GAIN);
+                        }
+                    }
+                }
+
+                // 2. 遠程技能/陷阱檢測 (朧月 P2)
+                attacker.projectiles.forEach(projectile => {
+                    if (!projectile.isHit && checkCollision(projectile, defender)) {
+                        if (!defender.isInvincible) {
+                            defender.takeHit(projectile.damage, projectile.stun);
+                            projectile.isHit = true; // 遠程攻擊消失
+                            
+                            // 遠程/陷阱命中也賺取查克拉
+                            attacker.gainChakra(CHAKRA.GAIN_ON_SKILL_HIT);
+                        }
+                    }
+                });
+            });
+        }
+
+        // --- 遊戲渲染 ---
+        function drawHUD() {
+            // 繪製地板
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+
+            // 繪製 HP 條
+            const hpWidth = 300;
+            const hpHeight = 20;
+            
+            // P1 HP
+            ctx.fillStyle = '#444';
+            ctx.fillRect(50, 20, hpWidth, hpHeight);
+            ctx.fillStyle = fighters[0].hp > 30 ? '#ff6b6b' : '#ff0000';
+            ctx.fillRect(50, 20, (fighters[0].hp / fighters[0].maxHp) * hpWidth, hpHeight);
+            
+            // P2 HP
+            ctx.fillStyle = '#444';
+            ctx.fillRect(canvas.width - hpWidth - 50, 20, hpWidth, hpHeight);
+            ctx.fillStyle = fighters[1].hp > 30 ? '#4f79c4' : '#ff0000';
+            ctx.fillRect(canvas.width - hpWidth - 50 + (hpWidth - (fighters[1].hp / fighters[1].maxHp) * hpWidth), 20, (fighters[1].hp / fighters[1].maxHp) * hpWidth, hpHeight);
+
+            // 繪製提示文字
+            ctx.fillStyle = '#fff';
+            ctx.font = '14px Inter';
+            ctx.textAlign = 'left';
+            ctx.fillText(`P1 查克拉: ${fighters[0].chakra} (${fighters[0].chakraCooldown > 0 ? '冷卻中' : '就緒'})`, 50, 55);
+            ctx.textAlign = 'right';
+            ctx.fillText(`P2 查克拉: ${fighters[1].chakra} (${fighters[1].chakraCooldown > 0 ? '冷卻中' : '就緒'})`, canvas.width - 50, 55);
+
+        }
+
+        function gameLoop() {
+            if (!gameRunning) return;
+
+            // 清除畫布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            handleInput();
+            fighters.forEach(f => f.update());
+            checkCombat();
+
+            drawHUD();
+            fighters.forEach(f => f.draw());
+
+            // 檢查勝負
+            if (fighters[0].hp <= 0) {
+                gameRunning = false;
+                messageDisplay.textContent = '藍色 (P2) 朧月 獲勝！';
+            } else if (fighters[1].hp <= 0) {
+                gameRunning = false;
+                messageDisplay.textContent = '紅色 (P1) 烈風 獲勝！';
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- 遊戲開始 ---
+        function startGame() {
+            fighters[0].hp = fighters[0].maxHp;
+            fighters[1].hp = fighters[1].maxHp;
+            fighters[0].chakra = CHAKRA.START;
+            fighters[1].chakra = CHAKRA.START;
+            fighters[0].x = 100;
+            fighters[1].x = canvas.width - 130;
+            fighters[0].chakraCooldown = 0;
+            fighters[1].chakraCooldown = 0;
+            
+            messageDisplay.textContent = '對戰開始！';
+            gameRunning = true;
+            gameLoop();
+        }
+
+        window.onload = startGame;
+    </script>
+</body>
+</html>
